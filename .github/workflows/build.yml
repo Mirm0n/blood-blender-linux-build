@@ -1,0 +1,52 @@
+name: linux build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [fast, shipped]
+    env:
+      BLOOD_CC: clang-19
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: lassejlv/blood-blender
+          ref: 2e83d870a934cb5394f8aeae7cdf6dfb9ce48086
+          persist-credentials: false
+      - run: .github/setup-ui.sh
+        timeout-minutes: 12
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.22
+        timeout-minutes: 5
+      - run: tools/wire/wire
+      - run: blood pkg fetch
+      - run: .github/limit-memory.sh
+      - name: build
+        run: |
+          sed -i 's/ 30m / 90m /' ~/limited
+          if [ "${{ matrix.kind }}" = fast ]; then O="--opt 0"; fi
+          bash ~/limited blood build app.main $O -o out/blood-blender
+          ls -la out/blood-blender
+      - name: libraries it needs
+        run: |
+          mkdir -p pack && cp out/blood-blender pack/
+          cp /usr/local/lib/libwgpu_native.so pack/ || true
+          ldd out/blood-blender | tee pack/ldd.txt
+          cp LICENSE pack/ && echo "2e83d870a934cb5394f8aeae7cdf6dfb9ce48086" > pack/SOURCE
+      - name: does it start
+        continue-on-error: true
+        run: |
+          timeout 60 out/blood-blender --help | head -60 || true
+          timeout 60 out/blood-blender run mesh.primitive_cube_add '{"size": 3}' | head -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blood-blender-linux-${{ matrix.kind }}
+          path: pack
+          retention-days: 14
